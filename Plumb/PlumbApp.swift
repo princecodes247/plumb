@@ -76,22 +76,39 @@ private struct MenuBarContent: View {
 
         Divider()
 
-        if #available(macOS 14.0, *) {
-            SettingsLink {
-                Text("Settings…")
-            }
-            .keyboardShortcut(",", modifiers: .command)
-        } else {
-            Button("Settings…") {
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            .keyboardShortcut(",", modifiers: .command)
+        Button("Settings…") {
+            SettingsWindowController.shared.show(appState: appState)
         }
+        .keyboardShortcut(",", modifiers: .command)
 
         Button("Quit Plumb") {
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q", modifiers: .command)
+    }
+}
+
+/// Manages a dedicated `NSWindow` for Settings so `LSUIElement` menu-bar clicks always bring it to front.
+private final class SettingsWindowController {
+    static let shared = SettingsWindowController()
+    private var window: NSWindow?
+
+    func show(appState: AppState) {
+        if window == nil {
+            let hosting = NSHostingController(rootView: SettingsView(appState: appState))
+            let win = NSWindow(contentViewController: hosting)
+            win.title = "Plumb Settings"
+            win.styleMask = [.titled, .closable, .miniaturizable]
+            win.isReleasedWhenClosed = false
+            win.center()
+            window = win
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let win = self?.window else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+            win.orderFrontRegardless()
+        }
     }
 }
