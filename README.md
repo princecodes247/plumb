@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="icon.svg" width="96" height="96" alt="Plumb icon" />
+</p>
+
 # Plumb
 
 A lightweight native macOS menu-bar utility that makes the green titlebar button **maximize and restore** windows within the screen's visible area (instead of entering macOS fullscreen), alongside global keyboard shortcuts for window arrangement.
