@@ -14,10 +14,16 @@ struct WindowKey: Hashable {
     }
 }
 
+/// Tracks a window's pre-layout frame and the most recent frame Plumb applied to it.
+private struct SavedWindowState {
+    let originalFrame: CGRect
+    var lastAppliedFrame: CGRect
+}
+
 /// Manages window frame inspection, resizing, maximize/restore state, and layout application via Accessibility.
 final class WindowManager {
-    /// Pre-maximize frames keyed by window identity.
-    private var savedFrames: [WindowKey: CGRect] = [:]
+    /// Pre-layout window states keyed by window identity.
+    private var savedStates: [WindowKey: SavedWindowState] = [:]
 
     /// Returns true if the bundle identifier is in the excluded list.
     private func isExcluded(pid: pid_t, excludedBundleIDs: Set<String>) -> Bool {
@@ -65,47 +71,30 @@ final class WindowManager {
         return nil
     }
 
-    /// Toggles maximize/restore for the given window, remembering its pre-maximize frame.
+    /// Toggles maximize/restore for the given window, remembering its pre-layout frame.
     func toggleMaximize(window: AXUIElement) {
-        guard !isNativeFullScreen(window),
-              let currentFrame = frame(of: window)
-        else { return }
+        apply(.maximize, to: window)
+    }
 
-        let screens = ScreenGeometry.currentScreenMetrics()
-        guard let primaryHeight = screens.first?.frame.height,
-              let screenIdx = ScreenGeometry.targetScreenIndex(forAXWindowFrame: currentFrame, screens: screens)
-        else { return }
-
-        let visibleAX = ScreenGeometry.cocoaToAX(screens[screenIdx].visibleFrame, primaryScreenHeight: primaryHeight)
+    /// Restores a window to its saved pre-layout frame, if available.
+    func restore(window: AXUIElement) {
+        guard !isNativeFullScreen(window) else { return }
         let key = WindowKey(window: window)
-
-        if ScreenGeometry.isApproximatelyEqual(currentFrame, visibleAX, tolerance: 24) {
-            if let saved = savedFrames.removeValue(forKey: key) {
-                setFrame(saved, on: window)
-            } else {
-                // Window was already maximized before Plumb saw it; restore to a comfortable centered frame.
-                let restoreWidth = round(visibleAX.width * 0.72)
-                let restoreHeight = round(visibleAX.height * 0.78)
-                let restoreRect = CGRect(
-                    x: visibleAX.origin.x + floor((visibleAX.width - restoreWidth) / 2),
-                    y: visibleAX.origin.y + floor((visibleAX.height - restoreHeight) / 2),
-                    width: restoreWidth,
-                    height: restoreHeight
-                )
-                setFrame(restoreRect, on: window)
-            }
-        } else {
-            savedFrames[key] = currentFrame
-            setFrame(visibleAX, on: window)
+        if let saved = savedStates.removeValue(forKey: key) {
+            setFrame(saved.originalFrame, on: window)
         }
     }
 
     /// Applies a layout to the frontmost window, respecting the excluded apps list.
     func apply(_ layout: WindowLayout, excludedBundleIDs: Set<String>) {
         guard let window = focusedWindow(excludedBundleIDs: excludedBundleIDs) else { return }
+        apply(layout, to: window)
+    }
 
-        if layout == .maximize {
-            toggleMaximize(window: window)
+    /// Applies a layout (or restore) to a specific window, saving/restoring its original frame across any alignment.
+    private func apply(_ layout: WindowLayout, to window: AXUIElement) {
+        if layout == .restore {
+            restore(window: window)
             return
         }
 
@@ -123,6 +112,7 @@ final class WindowManager {
             primaryScreenHeight: primaryHeight
         )
 
+        let targetFrame: CGRect
         if layout == .nextDisplay {
             guard screens.count > 1 else { return }
             let nextIdx = (currentIdx + 1) % screens.count
@@ -130,20 +120,49 @@ final class WindowManager {
                 screens[nextIdx].visibleFrame,
                 primaryScreenHeight: primaryHeight
             )
-            let targetFrame = ScreenGeometry.frameForNextDisplay(
+            targetFrame = ScreenGeometry.frameForNextDisplay(
                 currentAXFrame: currentFrame,
                 sourceAXVisible: currentVisibleAX,
                 targetAXVisible: nextVisibleAX
             )
-            setFrame(targetFrame, on: window)
+        } else {
+            targetFrame = ScreenGeometry.frame(
+                for: layout,
+                inAXVisibleFrame: currentVisibleAX,
+                currentAXFrame: currentFrame
+            )
+        }
+
+        let key = WindowKey(window: window)
+        let existing = savedStates[key]
+
+        // Repeating the same layout toggles back to the original pre-layout frame.
+        if ScreenGeometry.isApproximatelyEqual(currentFrame, targetFrame, tolerance: 24) {
+            if let saved = savedStates.removeValue(forKey: key) {
+                setFrame(saved.originalFrame, on: window)
+            } else if layout == .maximize {
+                // Window was already maximized before Plumb saw it; restore to a comfortable centered frame.
+                let restoreWidth = round(currentVisibleAX.width * 0.72)
+                let restoreHeight = round(currentVisibleAX.height * 0.78)
+                let restoreRect = CGRect(
+                    x: currentVisibleAX.origin.x + floor((currentVisibleAX.width - restoreWidth) / 2),
+                    y: currentVisibleAX.origin.y + floor((currentVisibleAX.height - restoreHeight) / 2),
+                    width: restoreWidth,
+                    height: restoreHeight
+                )
+                setFrame(restoreRect, on: window)
+            }
             return
         }
 
-        let targetFrame = ScreenGeometry.frame(
-            for: layout,
-            inAXVisibleFrame: currentVisibleAX,
-            currentAXFrame: currentFrame
-        )
+        // Preserve originalFrame when chaining layouts; capture currentFrame if unarranged or manually moved.
+        if let existing,
+           ScreenGeometry.isApproximatelyEqual(currentFrame, existing.lastAppliedFrame, tolerance: 24) {
+            savedStates[key] = SavedWindowState(originalFrame: existing.originalFrame, lastAppliedFrame: targetFrame)
+        } else {
+            savedStates[key] = SavedWindowState(originalFrame: currentFrame, lastAppliedFrame: targetFrame)
+        }
+
         setFrame(targetFrame, on: window)
     }
 

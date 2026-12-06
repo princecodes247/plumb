@@ -4,6 +4,7 @@ import CoreGraphics
 /// Supported window arrangement layouts.
 enum WindowLayout: String, CaseIterable, Identifiable {
     case maximize
+    case restore
     case leftHalf
     case rightHalf
     case topHalf
@@ -25,6 +26,7 @@ enum WindowLayout: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .maximize: return "Maximize / Restore"
+        case .restore: return "Restore Previous Frame"
         case .leftHalf: return "Left Half"
         case .rightHalf: return "Right Half"
         case .topHalf: return "Top Half"
@@ -166,8 +168,8 @@ enum ScreenGeometry {
                 width: targetW,
                 height: targetH
             )
-        case .nextDisplay:
-            // Handled at the multi-screen level; fallback centers on the provided visible frame.
+        case .nextDisplay, .restore:
+            // Handled at the WindowManager / multi-screen level; fallback centers on the provided visible frame.
             return frame(for: .center, inAXVisibleFrame: visible, currentAXFrame: currentAXFrame)
         }
     }

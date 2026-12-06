@@ -3,6 +3,7 @@ import KeyboardShortcuts
 
 extension KeyboardShortcuts.Name {
     static let maximize = Self("maximize", default: .init(.return, modifiers: [.control, .option]))
+    static let restore = Self("restore", default: .init(.delete, modifiers: [.control, .option]))
     static let leftHalf = Self("leftHalf", default: .init(.leftArrow, modifiers: [.control, .option]))
     static let rightHalf = Self("rightHalf", default: .init(.rightArrow, modifiers: [.control, .option]))
     static let topHalf = Self("topHalf", default: .init(.upArrow, modifiers: [.control, .option]))
@@ -27,6 +28,7 @@ extension WindowLayout {
     var shortcutName: KeyboardShortcuts.Name {
         switch self {
         case .maximize: return .maximize
+        case .restore: return .restore
         case .leftHalf: return .leftHalf
         case .rightHalf: return .rightHalf
         case .topHalf: return .topHalf
@@ -46,7 +48,7 @@ extension WindowLayout {
     }
 
     static var primaryLayouts: [WindowLayout] {
-        [.maximize, .leftHalf, .rightHalf, .topHalf, .bottomHalf, .center, .nextDisplay]
+        [.maximize, .restore, .leftHalf, .rightHalf, .topHalf, .bottomHalf, .center, .nextDisplay]
     }
 
     static var thirdLayouts: [WindowLayout] {
