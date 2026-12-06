@@ -10,6 +10,16 @@
 		EC1A658030C5777C009F88BB /* KeyboardShortcuts in Frameworks */ = {isa = PBXBuildFile; productRef = EC1A658130C5777C009F88BB /* KeyboardShortcuts */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		EC1A659230C5777C009F88BB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EC1A655D30C5777B009F88BB /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EC1A656430C5777B009F88BB;
+			remoteInfo = Plumb;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		EC1A656530C5777B009F88BB /* Plumb.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Plumb.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		EC1A659030C5777C009F88BB /* PlumbTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PlumbTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -37,6 +47,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		EC1A659630C5777C009F88BB /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -60,45 +77,7 @@
 		};
 /* End PBXGroup section */
 
-/* Begin PBXContainerItemProxy section */
-		EC1A659230C5777C009F88BB /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = EC1A655D30C5777B009F88BB /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = EC1A656430C5777B009F88BB;
-			remoteInfo = Plumb;
-		};
-/* End PBXContainerItemProxy section */
-
-/* Begin PBXTargetDependency section */
-		EC1A659330C5777C009F88BB /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = EC1A656430C5777B009F88BB /* Plumb */;
-			targetProxy = EC1A659230C5777C009F88BB /* PBXContainerItemProxy */;
-		};
-/* End PBXTargetDependency section */
-
 /* Begin PBXNativeTarget section */
-		EC1A659430C5777C009F88BB /* PlumbTests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = EC1A659730C5777C009F88BB /* Build configuration list for PBXNativeTarget "PlumbTests" */;
-			buildPhases = (
-				EC1A659530C5777C009F88BB /* Sources */,
-				EC1A659630C5777C009F88BB /* Frameworks */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				EC1A659330C5777C009F88BB /* PBXTargetDependency */,
-			);
-			fileSystemSynchronizedGroups = (
-				EC1A659130C5777C009F88BB /* PlumbTests */,
-			);
-			name = PlumbTests;
-			productName = PlumbTests;
-			productReference = EC1A659030C5777C009F88BB /* PlumbTests.xctest */;
-			productType = "com.apple.product-type.bundle.unit-test";
-		};
 		EC1A656430C5777B009F88BB /* Plumb */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = EC1A657030C5777C009F88BB /* Build configuration list for PBXNativeTarget "Plumb" */;
@@ -121,6 +100,26 @@
 			productName = Plumb;
 			productReference = EC1A656530C5777B009F88BB /* Plumb.app */;
 			productType = "com.apple.product-type.application";
+		};
+		EC1A659430C5777C009F88BB /* PlumbTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EC1A659730C5777C009F88BB /* Build configuration list for PBXNativeTarget "PlumbTests" */;
+			buildPhases = (
+				EC1A659530C5777C009F88BB /* Sources */,
+				EC1A659630C5777C009F88BB /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				EC1A659330C5777C009F88BB /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				EC1A659130C5777C009F88BB /* PlumbTests */,
+			);
+			name = PlumbTests;
+			productName = PlumbTests;
+			productReference = EC1A659030C5777C009F88BB /* PlumbTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
@@ -185,14 +184,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		EC1A659630C5777C009F88BB /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		EC1A659330C5777C009F88BB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EC1A656430C5777B009F88BB /* Plumb */;
+			targetProxy = EC1A659230C5777C009F88BB /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		EC1A656E30C5777C009F88BB /* Debug */ = {

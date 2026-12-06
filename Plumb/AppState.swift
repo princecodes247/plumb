@@ -8,6 +8,7 @@ final class AppState: ObservableObject {
     private enum DefaultsKey {
         static let isEnabled = "plumb.isEnabled"
         static let optionPassthrough = "plumb.optionPassthrough"
+        static let snapAreasEnabled = "plumb.snapAreasEnabled"
         static let excludedBundleIDs = "plumb.excludedBundleIDs"
         static let hasPromptedAccessibility = "plumb.hasPromptedAccessibility"
     }
@@ -23,6 +24,16 @@ final class AppState: ObservableObject {
         didSet {
             UserDefaults.standard.set(optionPassthrough, forKey: DefaultsKey.optionPassthrough)
             eventTapManager.optionPassthrough = optionPassthrough
+        }
+    }
+
+    @Published var snapAreasEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(snapAreasEnabled, forKey: DefaultsKey.snapAreasEnabled)
+            eventTapManager.snapAreasEnabled = snapAreasEnabled
+            if !snapAreasEnabled {
+                snapPreviewOverlay.hide()
+            }
         }
     }
 
@@ -44,6 +55,8 @@ final class AppState: ObservableObject {
 
     private let windowManager = WindowManager()
     private let eventTapManager = EventTapManager()
+    private let snapPreviewOverlay = SnapPreviewOverlay()
+    private var lastSnapAXPoint: CGPoint?
     private var permissionWaitTimer: Timer?
 
     init() {
@@ -54,9 +67,13 @@ final class AppState: ObservableObject {
         if defaults.object(forKey: DefaultsKey.optionPassthrough) == nil {
             defaults.set(true, forKey: DefaultsKey.optionPassthrough)
         }
+        if defaults.object(forKey: DefaultsKey.snapAreasEnabled) == nil {
+            defaults.set(true, forKey: DefaultsKey.snapAreasEnabled)
+        }
 
         self.isEnabled = defaults.bool(forKey: DefaultsKey.isEnabled)
         self.optionPassthrough = defaults.bool(forKey: DefaultsKey.optionPassthrough)
+        self.snapAreasEnabled = defaults.bool(forKey: DefaultsKey.snapAreasEnabled)
         self.excludedBundleIDs = defaults.stringArray(forKey: DefaultsKey.excludedBundleIDs) ?? []
         self.launchAtLogin = SMAppService.mainApp.status == .enabled
         self.hasAccessibilityPermission = PermissionsManager.isAccessibilityGranted
@@ -119,6 +136,7 @@ final class AppState: ObservableObject {
     private func configureEventTap() {
         eventTapManager.isEnabled = isEnabled
         eventTapManager.optionPassthrough = optionPassthrough
+        eventTapManager.snapAreasEnabled = snapAreasEnabled
         eventTapManager.excludedBundleIDs = Set(excludedBundleIDs)
 
         eventTapManager.onStatusChange = { [weak self] status in
@@ -130,6 +148,52 @@ final class AppState: ObservableObject {
             if let window = self.windowManager.window(forElement: buttonElement) {
                 self.windowManager.toggleMaximize(window: window)
             }
+        }
+
+        eventTapManager.onSnapPreview = { [weak self] layout, axPoint in
+            guard let self, self.isEnabled, self.snapAreasEnabled else {
+                self?.snapPreviewOverlay.hide()
+                return
+            }
+            self.lastSnapAXPoint = axPoint
+            guard let layout else {
+                self.snapPreviewOverlay.hide()
+                return
+            }
+            let screens = ScreenGeometry.currentScreenMetrics()
+            guard let primaryHeight = screens.first?.frame.height,
+                  let idx = ScreenGeometry.screenIndex(forAXPoint: axPoint, screens: screens)
+            else {
+                self.snapPreviewOverlay.hide()
+                return
+            }
+            let visibleAX = ScreenGeometry.cocoaToAX(
+                screens[idx].visibleFrame,
+                primaryScreenHeight: primaryHeight
+            )
+            let targetAX = ScreenGeometry.frame(
+                for: layout,
+                inAXVisibleFrame: visibleAX,
+                currentAXFrame: visibleAX
+            )
+            let targetCocoa = ScreenGeometry.axToCocoa(targetAX, primaryScreenHeight: primaryHeight)
+            self.snapPreviewOverlay.show(cocoaRect: targetCocoa)
+        }
+
+        eventTapManager.onSnapCommit = { [weak self] window, layout, initialFrame in
+            guard let self else { return }
+            self.snapPreviewOverlay.hide()
+            let snapPoint = self.lastSnapAXPoint
+            self.lastSnapAXPoint = nil
+            guard self.isEnabled, self.snapAreasEnabled,
+                  let window, let layout
+            else { return }
+            self.windowManager.snap(
+                layout,
+                to: window,
+                onScreenContainingAXPoint: snapPoint,
+                initialFrame: initialFrame
+            )
         }
     }
 
@@ -169,6 +233,7 @@ final class AppState: ObservableObject {
             eventTapManager.start()
             KeyboardShortcuts.enable(names)
         } else {
+            snapPreviewOverlay.hide()
             eventTapManager.stop()
             KeyboardShortcuts.disable(names)
         }

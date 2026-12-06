@@ -85,6 +85,42 @@ final class WindowManager {
         }
     }
 
+    /// Snaps a dragged window to `layout` on the display containing `axPoint`, preserving `initialFrame` for restore.
+    func snap(
+        _ layout: WindowLayout,
+        to window: AXUIElement,
+        onScreenContainingAXPoint axPoint: CGPoint? = nil,
+        initialFrame: CGRect? = nil
+    ) {
+        guard !isNativeFullScreen(window),
+              let currentFrame = frame(of: window)
+        else { return }
+
+        let screens = ScreenGeometry.currentScreenMetrics()
+        guard let primaryHeight = screens.first?.frame.height else { return }
+
+        let screenIdx: Int?
+        if let axPoint {
+            screenIdx = ScreenGeometry.screenIndex(forAXPoint: axPoint, screens: screens)
+                ?? ScreenGeometry.targetScreenIndex(forAXWindowFrame: currentFrame, screens: screens)
+        } else {
+            screenIdx = ScreenGeometry.targetScreenIndex(forAXWindowFrame: currentFrame, screens: screens)
+        }
+        guard let idx = screenIdx else { return }
+
+        let visibleAX = ScreenGeometry.cocoaToAX(screens[idx].visibleFrame, primaryScreenHeight: primaryHeight)
+        let targetFrame = ScreenGeometry.frame(
+            for: layout,
+            inAXVisibleFrame: visibleAX,
+            currentAXFrame: initialFrame ?? currentFrame
+        )
+
+        let key = WindowKey(window: window)
+        let original = initialFrame ?? savedStates[key]?.originalFrame ?? currentFrame
+        savedStates[key] = SavedWindowState(originalFrame: original, lastAppliedFrame: targetFrame)
+        setFrame(targetFrame, on: window)
+    }
+
     /// Applies a layout to the frontmost window, respecting the excluded apps list.
     func apply(_ layout: WindowLayout, excludedBundleIDs: Set<String>) {
         guard let window = focusedWindow(excludedBundleIDs: excludedBundleIDs) else { return }

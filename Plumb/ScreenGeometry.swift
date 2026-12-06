@@ -211,6 +211,50 @@ enum ScreenGeometry {
         abs(a.size.height - b.size.height) <= tolerance
     }
 
+    /// Returns the index of the screen containing the given AX point, if any.
+    static func screenIndex(forAXPoint axPoint: CGPoint, screens: [ScreenMetrics]) -> Int? {
+        guard let primaryHeight = screens.first?.frame.height else { return nil }
+        let cocoaPoint = axPointToCocoa(axPoint, primaryScreenHeight: primaryHeight)
+        return screens.firstIndex(where: { $0.frame.contains(cocoaPoint) })
+    }
+
+    /// Determines the snap layout for a cursor position (in AX coordinates) near the edges/corners of a screen's AX visible frame.
+    static func snapLayout(forAXPoint point: CGPoint, inAXVisibleFrame visible: CGRect) -> WindowLayout? {
+        let edgeInset: CGFloat = 16
+        let cornerSpan: CGFloat = 64
+
+        let nearLeft = point.x <= visible.minX + edgeInset
+        let nearRight = point.x >= visible.maxX - edgeInset
+        let nearTop = point.y <= visible.minY + edgeInset
+        let nearBottom = point.y >= visible.maxY - edgeInset
+
+        if nearLeft {
+            if point.y <= visible.minY + cornerSpan { return .topLeft }
+            if point.y >= visible.maxY - cornerSpan { return .bottomLeft }
+            return .leftHalf
+        }
+
+        if nearRight {
+            if point.y <= visible.minY + cornerSpan { return .topRight }
+            if point.y >= visible.maxY - cornerSpan { return .bottomRight }
+            return .rightHalf
+        }
+
+        if nearTop {
+            if point.x <= visible.minX + cornerSpan { return .topLeft }
+            if point.x >= visible.maxX - cornerSpan { return .topRight }
+            return .maximize
+        }
+
+        if nearBottom {
+            if point.x <= visible.minX + cornerSpan { return .bottomLeft }
+            if point.x >= visible.maxX - cornerSpan { return .bottomRight }
+            return .bottomHalf
+        }
+
+        return nil
+    }
+
     /// Convenience helper converting live `NSScreen.screens` to `ScreenMetrics`.
     static func currentScreenMetrics() -> [ScreenMetrics] {
         NSScreen.screens.map { ScreenMetrics(frame: $0.frame, visibleFrame: $0.visibleFrame) }

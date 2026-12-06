@@ -97,5 +97,30 @@ final class ScreenGeometryTests: XCTestCase {
         )
         XCTAssertEqual(moved, target)
     }
+
+    func testSnapLayoutEdgesAndCorners() {
+        let visible = CGRect(x: 0, y: 25, width: 1920, height: 1015)
+
+        // Edges
+        XCTAssertEqual(ScreenGeometry.snapLayout(forAXPoint: CGPoint(x: 5, y: 500), inAXVisibleFrame: visible), .leftHalf)
+        XCTAssertEqual(ScreenGeometry.snapLayout(forAXPoint: CGPoint(x: 1915, y: 500), inAXVisibleFrame: visible), .rightHalf)
+        XCTAssertEqual(ScreenGeometry.snapLayout(forAXPoint: CGPoint(x: 960, y: 20), inAXVisibleFrame: visible), .maximize)
+        XCTAssertEqual(ScreenGeometry.snapLayout(forAXPoint: CGPoint(x: 960, y: 1035), inAXVisibleFrame: visible), .bottomHalf)
+
+        // Corners
+        XCTAssertEqual(ScreenGeometry.snapLayout(forAXPoint: CGPoint(x: 8, y: 30), inAXVisibleFrame: visible), .topLeft)
+        XCTAssertEqual(ScreenGeometry.snapLayout(forAXPoint: CGPoint(x: 1912, y: 30), inAXVisibleFrame: visible), .topRight)
+        XCTAssertEqual(ScreenGeometry.snapLayout(forAXPoint: CGPoint(x: 8, y: 1030), inAXVisibleFrame: visible), .bottomLeft)
+        XCTAssertEqual(ScreenGeometry.snapLayout(forAXPoint: CGPoint(x: 1912, y: 1030), inAXVisibleFrame: visible), .bottomRight)
+
+        // Center (no snap)
+        XCTAssertNil(ScreenGeometry.snapLayout(forAXPoint: CGPoint(x: 960, y: 500), inAXVisibleFrame: visible))
+    }
+
+    func testScreenIndexForAXPoint() {
+        let screens = [primaryScreen, secondaryRightScreen]
+        XCTAssertEqual(ScreenGeometry.screenIndex(forAXPoint: CGPoint(x: 500, y: 500), screens: screens), 0)
+        XCTAssertEqual(ScreenGeometry.screenIndex(forAXPoint: CGPoint(x: 2000, y: -100), screens: screens), 1)
+    }
 }
 

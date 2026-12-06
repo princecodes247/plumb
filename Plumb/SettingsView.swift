@@ -41,6 +41,10 @@ private struct GeneralSettingsTab: View {
                     "Option-click green button enters native fullscreen",
                     isOn: $appState.optionPassthrough
                 )
+                Toggle(
+                    "Snap windows when dragged to screen edges",
+                    isOn: $appState.snapAreasEnabled
+                )
             }
 
             Section("Permissions & Status") {

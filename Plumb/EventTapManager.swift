@@ -16,10 +16,21 @@ private final class TapContext: @unchecked Sendable {
     var machPort: CFMachPort?
     var isEnabled = true
     var optionPassthrough = true
+    var snapAreasEnabled = true
     var excludedBundleIDs: Set<String> = []
     var swallowingClick = false
 
+    // Drag-to-snap state (only active between leftMouseDown and leftMouseUp)
+    private var dragStartPoint: CGPoint?
+    private var hasCheckedDragTarget = false
+    private var draggedWindow: AXUIElement?
+    private var dragInitialFrame: CGRect?
+    private var isDraggingWindow = false
+    private var activeSnapLayout: WindowLayout?
+
     var onGreenButtonClick: ((AXUIElement) -> Void)?
+    var onSnapPreview: ((WindowLayout?, CGPoint) -> Void)?
+    var onSnapCommit: ((AXUIElement?, WindowLayout?, CGRect?) -> Void)?
     var onTapAutoReenabled: (() -> Void)?
 
     func handleEvent(
@@ -40,43 +51,195 @@ private final class TapContext: @unchecked Sendable {
 
         guard isEnabled else {
             swallowingClick = false
+            resetDragState()
             return Unmanaged.passUnretained(event)
         }
 
         switch type {
         case .leftMouseDown:
             swallowingClick = false
-            if optionPassthrough && event.flags.contains(.maskAlternate) {
-                return Unmanaged.passUnretained(event)
+            resetDragState()
+
+            let skipGreenButton = optionPassthrough && event.flags.contains(.maskAlternate)
+            if !skipGreenButton,
+               let button = fullScreenButton(at: event.location),
+               !isOwnedByExcludedApp(button),
+               !isWindowInNativeFullScreen(button) {
+                swallowingClick = true
+                return nil
             }
 
-            guard let button = fullScreenButton(at: event.location),
-                  !isOwnedByExcludedApp(button),
-                  !isWindowInNativeFullScreen(button)
-            else {
-                return Unmanaged.passUnretained(event)
+            if snapAreasEnabled {
+                dragStartPoint = event.location
             }
+            return Unmanaged.passUnretained(event)
 
-            swallowingClick = true
-            return nil
+        case .leftMouseDragged:
+            if snapAreasEnabled && !swallowingClick {
+                handleMouseDragged(at: event.location)
+            }
+            return Unmanaged.passUnretained(event)
 
         case .leftMouseUp:
-            guard swallowingClick else {
-                return Unmanaged.passUnretained(event)
-            }
-            swallowingClick = false
-
-            if let button = fullScreenButton(at: event.location) {
-                let callback = onGreenButtonClick
-                DispatchQueue.main.async {
-                    callback?(button)
+            if swallowingClick {
+                swallowingClick = false
+                if let button = fullScreenButton(at: event.location) {
+                    let callback = onGreenButtonClick
+                    DispatchQueue.main.async {
+                        callback?(button)
+                    }
                 }
+                return nil
             }
-            return nil
+
+            if isDraggingWindow {
+                let win = draggedWindow
+                let layout = activeSnapLayout
+                let initial = dragInitialFrame
+                let callback = onSnapCommit
+                resetDragState()
+                DispatchQueue.main.async {
+                    callback?(win, layout, initial)
+                }
+            } else {
+                resetDragState()
+            }
+            return Unmanaged.passUnretained(event)
 
         default:
             return Unmanaged.passUnretained(event)
         }
+    }
+
+    private func resetDragState() {
+        dragStartPoint = nil
+        hasCheckedDragTarget = false
+        draggedWindow = nil
+        dragInitialFrame = nil
+        isDraggingWindow = false
+        activeSnapLayout = nil
+    }
+
+    private func handleMouseDragged(at location: CGPoint) {
+        guard let startPoint = dragStartPoint else { return }
+
+        let dx = location.x - startPoint.x
+        let dy = location.y - startPoint.y
+
+        if !hasCheckedDragTarget {
+            guard hypot(dx, dy) >= 6 else { return }
+            hasCheckedDragTarget = true
+
+            var hitElement: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(
+                systemWideElement,
+                Float(startPoint.x),
+                Float(startPoint.y),
+                &hitElement
+            ) == .success,
+            let element = hitElement,
+            !isOwnedByExcludedApp(element),
+            let win = owningWindow(for: element),
+            !isWindowElementInNativeFullScreen(win),
+            let frame = windowFrame(of: win) else {
+                return
+            }
+
+            draggedWindow = win
+            dragInitialFrame = frame
+        }
+
+        guard let win = draggedWindow, let initialFrame = dragInitialFrame else { return }
+
+        if !isDraggingWindow {
+            guard let origin = windowOrigin(of: win) else { return }
+            if abs(origin.x - initialFrame.origin.x) > 1 || abs(origin.y - initialFrame.origin.y) > 1 {
+                isDraggingWindow = true
+            } else if hypot(dx, dy) > 40 {
+                // Non-window drag (e.g., text selection); stop polling AXPosition for this drag.
+                draggedWindow = nil
+                return
+            } else {
+                return
+            }
+        }
+
+        let screens = ScreenGeometry.currentScreenMetrics()
+        let nextLayout: WindowLayout?
+        if let primaryHeight = screens.first?.frame.height,
+           let screenIdx = ScreenGeometry.screenIndex(forAXPoint: location, screens: screens) {
+            let visibleAX = ScreenGeometry.cocoaToAX(
+                screens[screenIdx].visibleFrame,
+                primaryScreenHeight: primaryHeight
+            )
+            nextLayout = ScreenGeometry.snapLayout(forAXPoint: location, inAXVisibleFrame: visibleAX)
+        } else {
+            nextLayout = nil
+        }
+
+        if nextLayout != activeSnapLayout || nextLayout != nil {
+            activeSnapLayout = nextLayout
+            let callback = onSnapPreview
+            DispatchQueue.main.async {
+                callback?(nextLayout, location)
+            }
+        }
+    }
+
+    private func owningWindow(for element: AXUIElement) -> AXUIElement? {
+        var windowValue: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString, &windowValue) == .success,
+           let winRef = windowValue {
+            return unsafeBitCast(winRef, to: AXUIElement.self)
+        }
+
+        var current: AXUIElement? = element
+        for _ in 0..<8 {
+            guard let node = current else { break }
+            var roleValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(node, kAXRoleAttribute as CFString, &roleValue) == .success,
+               let role = roleValue as? String,
+               role == kAXWindowRole {
+                return node
+            }
+            var parentValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parentValue) == .success,
+               let parent = parentValue {
+                current = unsafeBitCast(parent, to: AXUIElement.self)
+            } else {
+                current = nil
+            }
+        }
+        return nil
+    }
+
+    private func windowOrigin(of window: AXUIElement) -> CGPoint? {
+        var posValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &posValue) == .success,
+              let posRef = posValue
+        else { return nil }
+        var origin = CGPoint.zero
+        guard AXValueGetValue(unsafeBitCast(posRef, to: AXValue.self), .cgPoint, &origin) else { return nil }
+        return origin
+    }
+
+    private func windowFrame(of window: AXUIElement) -> CGRect? {
+        guard let origin = windowOrigin(of: window) else { return nil }
+        var sizeValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeValue) == .success,
+              let sizeRef = sizeValue
+        else { return nil }
+        var size = CGSize.zero
+        guard AXValueGetValue(unsafeBitCast(sizeRef, to: AXValue.self), .cgSize, &size) else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+
+    private func isWindowElementInNativeFullScreen(_ window: AXUIElement) -> Bool {
+        var fsValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &fsValue) == .success,
+              let isFS = fsValue as? Bool
+        else { return false }
+        return isFS
     }
 
     private func fullScreenButton(at point: CGPoint) -> AXUIElement? {
@@ -146,6 +309,16 @@ final class EventTapManager {
         set { context.onGreenButtonClick = newValue }
     }
 
+    var onSnapPreview: ((WindowLayout?, CGPoint) -> Void)? {
+        get { context.onSnapPreview }
+        set { context.onSnapPreview = newValue }
+    }
+
+    var onSnapCommit: ((AXUIElement?, WindowLayout?, CGRect?) -> Void)? {
+        get { context.onSnapCommit }
+        set { context.onSnapCommit = newValue }
+    }
+
     var onStatusChange: ((EventTapStatus) -> Void)?
 
     var isEnabled: Bool {
@@ -156,6 +329,11 @@ final class EventTapManager {
     var optionPassthrough: Bool {
         get { context.optionPassthrough }
         set { context.optionPassthrough = newValue }
+    }
+
+    var snapAreasEnabled: Bool {
+        get { context.snapAreasEnabled }
+        set { context.snapAreasEnabled = newValue }
     }
 
     var excludedBundleIDs: Set<String> {
@@ -186,7 +364,8 @@ final class EventTapManager {
 
         let mask: CGEventMask =
             (1 << CGEventType.leftMouseDown.rawValue) |
-            (1 << CGEventType.leftMouseUp.rawValue)
+            (1 << CGEventType.leftMouseUp.rawValue) |
+            (1 << CGEventType.leftMouseDragged.rawValue)
 
         let userInfo = Unmanaged.passUnretained(context).toOpaque()
 
