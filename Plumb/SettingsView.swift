@@ -132,9 +132,56 @@ private struct GeneralSettingsTab: View {
 
 private struct ShortcutsSettingsTab: View {
     @ObservedObject var appState: AppState
+    @State private var showingNewProfileSheet = false
+    @State private var newProfileName = ""
+    @State private var copyCurrentOnNew = true
+    @State private var statusMessage: String?
 
     var body: some View {
         VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Picker("Profile", selection: Binding(
+                    get: { appState.activeProfileID },
+                    set: { appState.selectProfile($0) }
+                )) {
+                    ForEach(appState.shortcutProfiles) { profile in
+                        Text(profile.name).tag(profile.id)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 200)
+
+                Button {
+                    newProfileName = ""
+                    copyCurrentOnNew = true
+                    showingNewProfileSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .help("New Profile")
+
+                Button {
+                    appState.deleteActiveProfile()
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .disabled(appState.shortcutProfiles.count <= 1)
+                .help("Delete Active Profile")
+
+                Spacer()
+
+                if let statusMessage {
+                    Text(statusMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            Divider()
+
             Form {
                 Section("Primary") {
                     ForEach(WindowLayout.primaryLayouts) { layout in
@@ -159,13 +206,100 @@ private struct ShortcutsSettingsTab: View {
             Divider()
 
             HStack {
+                Menu("Import / Export") {
+                    Button("Import from Rectangle App") {
+                        if let count = appState.importFromInstalledRectangle() {
+                            statusMessage = "Imported \(count) shortcuts from Rectangle"
+                        } else {
+                            statusMessage = "No Rectangle shortcuts found"
+                        }
+                    }
+                    Button("Import Rectangle Config (.json)…") {
+                        importRectangleJSON()
+                    }
+                    Divider()
+                    Button("Import Plumb Profile (.json)…") {
+                        importPlumbJSON()
+                    }
+                    Button("Export Current Profile (.json)…") {
+                        exportPlumbJSON()
+                    }
+                }
+
                 Spacer()
+
                 Button("Reset to Defaults") {
                     appState.resetShortcutsToDefaults()
+                    statusMessage = "Reset to defaults"
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
+        }
+        .sheet(isPresented: $showingNewProfileSheet) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("New Shortcut Profile")
+                    .font(.headline)
+                TextField("Profile Name", text: $newProfileName)
+                    .textFieldStyle(.roundedBorder)
+                Toggle("Copy shortcuts from current profile", isOn: $copyCurrentOnNew)
+                HStack {
+                    Spacer()
+                    Button("Cancel") {
+                        showingNewProfileSheet = false
+                    }
+                    Button("Create") {
+                        appState.createProfile(name: newProfileName, copyCurrent: copyCurrentOnNew)
+                        showingNewProfileSheet = false
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(newProfileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(20)
+            .frame(width: 300)
+        }
+    }
+
+    private func importRectangleJSON() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            if let count = appState.importFromRectangleJSON(url: url) {
+                statusMessage = "Imported \(count) shortcuts"
+            } else {
+                statusMessage = "Could not parse Rectangle JSON"
+            }
+        }
+    }
+
+    private func importPlumbJSON() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            if let name = appState.importPlumbProfile(url: url) {
+                statusMessage = "Imported \"\(name)\""
+            } else {
+                statusMessage = "Invalid Plumb profile JSON"
+            }
+        }
+    }
+
+    private func exportPlumbJSON() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        let safeName = (appState.activeProfile?.name ?? "PlumbProfile")
+            .replacingOccurrences(of: "/", with: "-")
+        panel.nameFieldStringValue = "\(safeName).json"
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try appState.exportActiveProfile(to: url)
+                statusMessage = "Exported \"\(safeName)\""
+            } catch {
+                statusMessage = "Export failed"
+            }
         }
     }
 }

@@ -11,6 +11,8 @@ final class AppState: ObservableObject {
         static let snapAreasEnabled = "plumb.snapAreasEnabled"
         static let excludedBundleIDs = "plumb.excludedBundleIDs"
         static let hasPromptedAccessibility = "plumb.hasPromptedAccessibility"
+        static let shortcutProfiles = "plumb.shortcutProfiles"
+        static let activeProfileID = "plumb.activeProfileID"
     }
 
     @Published var isEnabled: Bool {
@@ -52,12 +54,16 @@ final class AppState: ObservableObject {
 
     @Published private(set) var hasAccessibilityPermission: Bool
     @Published private(set) var eventTapStatus: EventTapStatus = .stopped
+    @Published var shortcutProfiles: [ShortcutProfile]
+    @Published var activeProfileID: UUID
 
     private let windowManager = WindowManager()
     private let eventTapManager = EventTapManager()
     private let snapPreviewOverlay = SnapPreviewOverlay()
     private var lastSnapAXPoint: CGPoint?
     private var permissionWaitTimer: Timer?
+    private var shortcutObserver: NSObjectProtocol?
+    private var isApplyingProfile = false
 
     init() {
         let defaults = UserDefaults.standard
@@ -78,13 +84,41 @@ final class AppState: ObservableObject {
         self.launchAtLogin = SMAppService.mainApp.status == .enabled
         self.hasAccessibilityPermission = PermissionsManager.isAccessibilityGranted
 
+        let loadedProfiles: [ShortcutProfile]
+        if let data = defaults.data(forKey: DefaultsKey.shortcutProfiles),
+           let decoded = try? JSONDecoder().decode([ShortcutProfile].self, from: data),
+           !decoded.isEmpty {
+            loadedProfiles = decoded
+        } else {
+            var defaultProf = ShortcutProfile.defaultProfile
+            let existing = ShortcutProfile.captureCurrentBindings()
+            if !existing.isEmpty {
+                defaultProf.bindings = existing
+            }
+            loadedProfiles = [defaultProf, .rectanglePreset]
+        }
+        self.shortcutProfiles = loadedProfiles
+
+        if let idString = defaults.string(forKey: DefaultsKey.activeProfileID),
+           let uuid = UUID(uuidString: idString),
+           loadedProfiles.contains(where: { $0.id == uuid }) {
+            self.activeProfileID = uuid
+        } else {
+            self.activeProfileID = loadedProfiles[0].id
+        }
+
+        persistProfiles()
         configureEventTap()
         registerHotkeys()
+        observeShortcutChanges()
         bootstrapPermissionsAndTap()
     }
 
     deinit {
         permissionWaitTimer?.invalidate()
+        if let shortcutObserver {
+            NotificationCenter.default.removeObserver(shortcutObserver)
+        }
     }
 
     /// Applies a layout to the frontmost window.
@@ -125,10 +159,139 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Resets all keyboard shortcuts to their built-in defaults.
+    /// Resets all keyboard shortcuts to their built-in defaults and updates the active profile.
     func resetShortcutsToDefaults() {
+        isApplyingProfile = true
         let names = WindowLayout.allCases.map(\.shortcutName)
         KeyboardShortcuts.reset(names)
+        isApplyingProfile = false
+        syncActiveProfileFromCurrentShortcuts()
+    }
+
+    // MARK: - Shortcut Profiles & Import/Export
+
+    var activeProfile: ShortcutProfile? {
+        shortcutProfiles.first { $0.id == activeProfileID }
+    }
+
+    func selectProfile(_ id: UUID) {
+        guard let profile = shortcutProfiles.first(where: { $0.id == id }) else { return }
+        activeProfileID = id
+        UserDefaults.standard.set(id.uuidString, forKey: DefaultsKey.activeProfileID)
+        applyProfileToKeyboardShortcuts(profile)
+    }
+
+    func createProfile(name: String, copyCurrent: Bool) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let bindings = copyCurrent
+            ? ShortcutProfile.captureCurrentBindings()
+            : ShortcutProfile.defaultProfile.bindings
+        let profile = ShortcutProfile(name: trimmed, bindings: bindings)
+        shortcutProfiles.append(profile)
+        persistProfiles()
+        selectProfile(profile.id)
+    }
+
+    func deleteActiveProfile() {
+        guard shortcutProfiles.count > 1,
+              let idx = shortcutProfiles.firstIndex(where: { $0.id == activeProfileID })
+        else { return }
+        shortcutProfiles.remove(at: idx)
+        let fallback = shortcutProfiles[max(0, idx - 1)]
+        persistProfiles()
+        selectProfile(fallback.id)
+    }
+
+    @discardableResult
+    func importFromInstalledRectangle() -> Int? {
+        guard let bindings = RectangleImporter.importFromInstalledPreferences() else {
+            return nil
+        }
+        activateImportedProfile(name: "Rectangle (Imported)", bindings: bindings)
+        return bindings.count
+    }
+
+    @discardableResult
+    func importFromRectangleJSON(url: URL) -> Int? {
+        guard let data = try? Data(contentsOf: url),
+              let bindings = RectangleImporter.importFromJSONData(data)
+        else { return nil }
+        activateImportedProfile(name: "Rectangle (Imported)", bindings: bindings)
+        return bindings.count
+    }
+
+    @discardableResult
+    func importPlumbProfile(url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(ShortcutProfile.self, from: data)
+        else { return nil }
+        let profile = ShortcutProfile(name: decoded.name, bindings: decoded.bindings)
+        shortcutProfiles.append(profile)
+        persistProfiles()
+        selectProfile(profile.id)
+        return profile.name
+    }
+
+    func exportActiveProfile(to url: URL) throws {
+        guard let profile = activeProfile else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(profile)
+        try data.write(to: url, options: .atomic)
+    }
+
+    private func activateImportedProfile(name: String, bindings: [String: ShortcutBinding]) {
+        if let existingIdx = shortcutProfiles.firstIndex(where: { $0.name == name }) {
+            shortcutProfiles[existingIdx].bindings = bindings
+            persistProfiles()
+            selectProfile(shortcutProfiles[existingIdx].id)
+        } else {
+            let profile = ShortcutProfile(name: name, bindings: bindings)
+            shortcutProfiles.append(profile)
+            persistProfiles()
+            selectProfile(profile.id)
+        }
+    }
+
+    private func applyProfileToKeyboardShortcuts(_ profile: ShortcutProfile) {
+        isApplyingProfile = true
+        defer { isApplyingProfile = false }
+
+        for layout in WindowLayout.allCases {
+            if let binding = profile.bindings[layout.rawValue] {
+                KeyboardShortcuts.setShortcut(binding.shortcut, for: layout.shortcutName)
+            } else {
+                KeyboardShortcuts.setShortcut(nil, for: layout.shortcutName)
+            }
+        }
+    }
+
+    private func observeShortcutChanges() {
+        shortcutObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("KeyboardShortcuts_shortcutByNameDidChange"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.syncActiveProfileFromCurrentShortcuts()
+            }
+        }
+    }
+
+    private func syncActiveProfileFromCurrentShortcuts() {
+        guard !isApplyingProfile,
+              let idx = shortcutProfiles.firstIndex(where: { $0.id == activeProfileID })
+        else { return }
+        shortcutProfiles[idx].bindings = ShortcutProfile.captureCurrentBindings()
+        persistProfiles()
+    }
+
+    private func persistProfiles() {
+        if let data = try? JSONEncoder().encode(shortcutProfiles) {
+            UserDefaults.standard.set(data, forKey: DefaultsKey.shortcutProfiles)
+        }
+        UserDefaults.standard.set(activeProfileID.uuidString, forKey: DefaultsKey.activeProfileID)
     }
 
     // MARK: - Private Setup
