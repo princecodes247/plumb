@@ -8,7 +8,7 @@ struct PlumbApp: App {
         MenuBarExtra {
             MenuBarContent(appState: appState)
         } label: {
-            Image(systemName: menuBarSymbol)
+            menuBarLabel
                 .accessibilityLabel("Plumb")
         }
 
@@ -17,13 +17,14 @@ struct PlumbApp: App {
         }
     }
 
-    private var menuBarSymbol: String {
+    @ViewBuilder
+    private var menuBarLabel: some View {
         if !appState.hasAccessibilityPermission || appState.eventTapStatus == .failedToCreate {
-            return "exclamationmark.triangle"
+            Image(systemName: "exclamationmark.triangle")
+        } else {
+            Image("MenuBarIcon")
+                .opacity(appState.isEnabled ? 1.0 : 0.45)
         }
-        return appState.isEnabled
-            ? "rectangle.arrowtriangle.2.outward"
-            : "rectangle"
     }
 }
 
