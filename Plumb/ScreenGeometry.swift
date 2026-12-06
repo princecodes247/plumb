@@ -211,17 +211,37 @@ enum ScreenGeometry {
         abs(a.size.height - b.size.height) <= tolerance
     }
 
-    /// Returns the index of the screen containing the given AX point, if any.
+    /// Returns the index of the screen containing the given AX point (inclusive of screen edges).
     static func screenIndex(forAXPoint axPoint: CGPoint, screens: [ScreenMetrics]) -> Int? {
         guard let primaryHeight = screens.first?.frame.height else { return nil }
         let cocoaPoint = axPointToCocoa(axPoint, primaryScreenHeight: primaryHeight)
-        return screens.firstIndex(where: { $0.frame.contains(cocoaPoint) })
+
+        if let exact = screens.firstIndex(where: {
+            cocoaPoint.x >= $0.frame.minX &&
+            cocoaPoint.x <= $0.frame.maxX &&
+            cocoaPoint.y >= $0.frame.minY &&
+            cocoaPoint.y <= $0.frame.maxY
+        }) {
+            return exact
+        }
+
+        // Fallback to the screen with the closest frame center/edge.
+        return screens.enumerated().min(by: { lhs, rhs in
+            squaredDistance(from: cocoaPoint, to: lhs.element.frame) <
+            squaredDistance(from: cocoaPoint, to: rhs.element.frame)
+        })?.offset
+    }
+
+    private static func squaredDistance(from point: CGPoint, to rect: CGRect) -> CGFloat {
+        let dx = max(rect.minX - point.x, 0, point.x - rect.maxX)
+        let dy = max(rect.minY - point.y, 0, point.y - rect.maxY)
+        return dx * dx + dy * dy
     }
 
     /// Determines the snap layout for a cursor position (in AX coordinates) near the edges/corners of a screen's AX visible frame.
     static func snapLayout(forAXPoint point: CGPoint, inAXVisibleFrame visible: CGRect) -> WindowLayout? {
-        let edgeInset: CGFloat = 16
-        let cornerSpan: CGFloat = 64
+        let edgeInset: CGFloat = 18
+        let cornerSpan: CGFloat = 72
 
         let nearLeft = point.x <= visible.minX + edgeInset
         let nearRight = point.x >= visible.maxX - edgeInset

@@ -120,6 +120,8 @@ final class ScreenGeometryTests: XCTestCase {
     func testScreenIndexForAXPoint() {
         let screens = [primaryScreen, secondaryRightScreen]
         XCTAssertEqual(ScreenGeometry.screenIndex(forAXPoint: CGPoint(x: 500, y: 500), screens: screens), 0)
+        XCTAssertEqual(ScreenGeometry.screenIndex(forAXPoint: CGPoint(x: 960, y: 0), screens: screens), 0)
+        XCTAssertEqual(ScreenGeometry.screenIndex(forAXPoint: CGPoint(x: 1920, y: 500), screens: screens), 0)
         XCTAssertEqual(ScreenGeometry.screenIndex(forAXPoint: CGPoint(x: 2000, y: -100), screens: screens), 1)
     }
 }

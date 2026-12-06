@@ -22,6 +22,7 @@ private final class TapContext: @unchecked Sendable {
 
     // Drag-to-snap state (only active between leftMouseDown and leftMouseUp)
     private var dragStartPoint: CGPoint?
+    private var dragStartElement: AXUIElement?
     private var hasCheckedDragTarget = false
     private var draggedWindow: AXUIElement?
     private var dragInitialFrame: CGRect?
@@ -60,17 +61,20 @@ private final class TapContext: @unchecked Sendable {
             swallowingClick = false
             resetDragState()
 
+            let hit = hitElement(at: event.location)
             let skipGreenButton = optionPassthrough && event.flags.contains(.maskAlternate)
             if !skipGreenButton,
-               let button = fullScreenButton(at: event.location),
-               !isOwnedByExcludedApp(button),
-               !isWindowInNativeFullScreen(button) {
+               let element = hit,
+               isFullScreenButton(element),
+               !isOwnedByExcludedApp(element),
+               !isWindowInNativeFullScreen(element) {
                 swallowingClick = true
                 return nil
             }
 
             if snapAreasEnabled {
                 dragStartPoint = event.location
+                dragStartElement = hit
             }
             return Unmanaged.passUnretained(event)
 
@@ -98,7 +102,8 @@ private final class TapContext: @unchecked Sendable {
                 let initial = dragInitialFrame
                 let callback = onSnapCommit
                 resetDragState()
-                DispatchQueue.main.async {
+                // Brief delay lets WindowServer finalize the drag release before AX resize/move.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
                     callback?(win, layout, initial)
                 }
             } else {
@@ -113,6 +118,7 @@ private final class TapContext: @unchecked Sendable {
 
     private func resetDragState() {
         dragStartPoint = nil
+        dragStartElement = nil
         hasCheckedDragTarget = false
         draggedWindow = nil
         dragInitialFrame = nil
@@ -130,18 +136,12 @@ private final class TapContext: @unchecked Sendable {
             guard hypot(dx, dy) >= 6 else { return }
             hasCheckedDragTarget = true
 
-            var hitElement: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(
-                systemWideElement,
-                Float(startPoint.x),
-                Float(startPoint.y),
-                &hitElement
-            ) == .success,
-            let element = hitElement,
-            !isOwnedByExcludedApp(element),
-            let win = owningWindow(for: element),
-            !isWindowElementInNativeFullScreen(win),
-            let frame = windowFrame(of: win) else {
+            let resolvedElement = dragStartElement ?? hitElement(at: startPoint)
+            guard let element = resolvedElement,
+                  !isOwnedByExcludedApp(element),
+                  let win = owningWindow(for: element) ?? frontmostFocusedWindow(),
+                  !isWindowElementInNativeFullScreen(win),
+                  let frame = windowFrame(of: win) else {
                 return
             }
 
@@ -177,13 +177,48 @@ private final class TapContext: @unchecked Sendable {
             nextLayout = nil
         }
 
-        if nextLayout != activeSnapLayout || nextLayout != nil {
+        if nextLayout != activeSnapLayout {
             activeSnapLayout = nextLayout
             let callback = onSnapPreview
             DispatchQueue.main.async {
                 callback?(nextLayout, location)
             }
         }
+    }
+
+    private func frontmostFocusedWindow() -> AXUIElement? {
+        guard let frontApp = NSWorkspace.shared.frontmostApplication else { return nil }
+        if let bundleID = frontApp.bundleIdentifier, excludedBundleIDs.contains(bundleID) {
+            return nil
+        }
+        let appEl = AXUIElementCreateApplication(frontApp.processIdentifier)
+        var focused: CFTypeRef?
+        if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &focused) == .success,
+           let winRef = focused {
+            return unsafeBitCast(winRef, to: AXUIElement.self)
+        }
+        return nil
+    }
+
+    private func hitElement(at point: CGPoint) -> AXUIElement? {
+        var hit: AXUIElement?
+        let result = AXUIElementCopyElementAtPosition(
+            systemWideElement,
+            Float(point.x),
+            Float(point.y),
+            &hit
+        )
+        return result == .success ? hit : nil
+    }
+
+    private func isFullScreenButton(_ element: AXUIElement) -> Bool {
+        var subroleValue: CFTypeRef?
+        let subroleResult = AXUIElementCopyAttributeValue(
+            element,
+            kAXSubroleAttribute as CFString,
+            &subroleValue
+        )
+        return subroleResult == .success && (subroleValue as? String) == kAXFullScreenButtonSubrole
     }
 
     private func owningWindow(for element: AXUIElement) -> AXUIElement? {
